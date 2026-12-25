@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   ci:
-    uses: IsabelaaTeixeira/atalaia/.github/workflows/service.yml@93acad39cc21d0aeef7547209a3221efd738edd1
+    uses: IsabelaaTeixeira/atalaia/.github/workflows/service.yml@226f1ff6ba3c8ec01291e98c8680557a38fc7a00 # main
     with:
       language: go
     permissions:

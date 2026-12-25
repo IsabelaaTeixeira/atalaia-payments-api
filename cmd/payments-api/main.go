@@ -39,7 +39,8 @@ const (
 	shutdownTimeout = 20 * time.Second
 	flushTimeout    = 5 * time.Second
 
-	pendingAgeTimeout = 2 * time.Second // a slow database must not delay the other metrics
+	databaseTimeout   = 30 * time.Second // how long a migration waits for the database
+	pendingAgeTimeout = 2 * time.Second  // a slow database must not delay the other metrics
 )
 
 // version is replaced at build time with the commit.
@@ -89,6 +90,9 @@ func run(logger *slog.Logger) error {
 	if len(os.Args) > 1 {
 		if os.Args[1] != "migrate" {
 			return fmt.Errorf("unknown command %q", os.Args[1])
+		}
+		if err := postgres.WaitReady(ctx, pool.Ping, databaseTimeout); err != nil {
+			return err
 		}
 		if err := store.Migrate(ctx); err != nil {
 			return err

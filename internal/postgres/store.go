@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -183,4 +184,16 @@ func scan(row pgx.Row) (payment.Payment, error) {
 		return payment.Payment{}, ErrNotFound
 	}
 	return p, err
+}
+
+// OldestPending returns for how long the oldest undecided payment has waited, or zero.
+func (s *Store) OldestPending(ctx context.Context) (time.Duration, error) {
+	var seconds float64
+	err := s.pool.QueryRow(ctx,
+		"SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0)::float8 FROM payments WHERE status = 'pending'",
+	).Scan(&seconds)
+	if err != nil {
+		return 0, fmt.Errorf("find oldest pending payment: %w", err)
+	}
+	return time.Duration(seconds * float64(time.Second)), nil
 }

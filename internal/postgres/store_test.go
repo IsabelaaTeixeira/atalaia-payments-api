@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -268,5 +269,33 @@ func TestMigrateCanRunAgain(t *testing.T) {
 	s := newStore(t)
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Errorf("second Migrate: %v", err)
+	}
+}
+
+func TestOldestPending(t *testing.T) {
+	s := newStore(t)
+	if age, err := s.OldestPending(t.Context()); err != nil || age != 0 {
+		t.Errorf("without payments = %v, %v; want zero", age, err)
+	}
+	old, _, err := s.Create(t.Context(), newPayment(t), "key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if _, _, err := s.Create(t.Context(), newPayment(t), "key-2"); err != nil {
+		t.Fatal(err)
+	}
+	if age, err := s.OldestPending(t.Context()); err != nil || age < 20*time.Millisecond || age > time.Minute {
+		t.Errorf("with two pending = %v, %v; want the age of the first", age, err)
+	}
+	before, err := s.OldestPending(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Decide(t.Context(), old.ID, payment.Decision{Status: payment.Approved}); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := s.OldestPending(t.Context()); err != nil || after >= before {
+		t.Errorf("after deciding the first = %v, %v; want less than %v", after, err, before)
 	}
 }

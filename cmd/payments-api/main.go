@@ -22,6 +22,8 @@ import (
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/errgroup"
 
 	settings "github.com/IsabelaaTeixeira/atalaia-payments-api/internal/config"
@@ -97,6 +99,9 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load AWS settings: %w", err)
 	}
+	if err := reportPendingAge(store, logger); err != nil {
+		return err
+	}
 	api := httpapi.New(store, logger)
 	relay := outbox.Relay{
 		Source: store, Send: queue.New(sqs.NewFromConfig(awsConfig), cfg.QueueURL).Send,
@@ -131,6 +136,26 @@ func serve(ctx context.Context, addr string, handler http.Handler) error {
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("shut down %s: %w", addr, err)
+	}
+	return nil
+}
+
+// reportPendingAge measures payments that nobody decided. Other metrics only count what
+// happened, so they stay silent when messages stop flowing.
+func reportPendingAge(store *postgres.Store, logger *slog.Logger) error {
+	_, err := otel.Meter(service).Float64ObservableGauge("payments.pending.age", metric.WithUnit("s"),
+		metric.WithDescription("Time the oldest undecided payment has waited"),
+		metric.WithFloat64Callback(func(ctx context.Context, observer metric.Float64Observer) error {
+			age, err := store.OldestPending(ctx)
+			if err != nil {
+				logger.WarnContext(ctx, "pending age not measured", "error", err)
+				return err
+			}
+			observer.Observe(age.Seconds())
+			return nil
+		}))
+	if err != nil {
+		return fmt.Errorf("create pending age metric: %w", err)
 	}
 	return nil
 }

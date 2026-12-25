@@ -1,0 +1,23 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!*.tfvars.example
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+kubeconfig*
+
+# Build and tooling
+bin/
+dist/
+node_modules/
+__pycache__/
+.venv/
+.idea/
+.vscode/

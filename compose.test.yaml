@@ -1,0 +1,17 @@
+# Dependencies for the tests. Nothing is kept between runs.
+name: payments-api-test
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment: { POSTGRES_PASSWORD: test, POSTGRES_DB: payments }
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql]
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -d, payments, -h, 127.0.0.1]
+      interval: 1s
+      retries: 30
+  sqs:
+    image: softwaremill/elasticmq-native:1.7.1
+    ports: ["127.0.0.1:59324:9324"]
+    mem_limit: 128m

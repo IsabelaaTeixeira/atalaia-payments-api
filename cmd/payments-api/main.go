@@ -38,6 +38,8 @@ const (
 	service         = "payments-api"
 	shutdownTimeout = 20 * time.Second
 	flushTimeout    = 5 * time.Second
+
+	pendingAgeTimeout = 2 * time.Second // a slow database must not delay the other metrics
 )
 
 // version is replaced at build time with the commit.
@@ -99,7 +101,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load AWS settings: %w", err)
 	}
-	if err := reportPendingAge(store, logger); err != nil {
+	if err := reportPendingAge(store.OldestPending, logger); err != nil {
 		return err
 	}
 	api := httpapi.New(store, logger)
@@ -142,14 +144,17 @@ func serve(ctx context.Context, addr string, handler http.Handler) error {
 
 // reportPendingAge measures payments that nobody decided. Other metrics only count what
 // happened, so they stay silent when messages stop flowing.
-func reportPendingAge(store *postgres.Store, logger *slog.Logger) error {
+func reportPendingAge(oldest func(context.Context) (time.Duration, error), logger *slog.Logger) error {
 	_, err := otel.Meter(service).Float64ObservableGauge("payments.pending.age", metric.WithUnit("s"),
 		metric.WithDescription("Time the oldest undecided payment has waited"),
 		metric.WithFloat64Callback(func(ctx context.Context, observer metric.Float64Observer) error {
-			age, err := store.OldestPending(ctx)
+			ctx, cancel := context.WithTimeout(ctx, pendingAgeTimeout)
+			defer cancel()
+			age, err := oldest(ctx)
 			if err != nil {
+				// Returning the error would discard every other metric of this cycle.
 				logger.WarnContext(ctx, "pending age not measured", "error", err)
-				return err
+				return nil
 			}
 			observer.Observe(age.Seconds())
 			return nil

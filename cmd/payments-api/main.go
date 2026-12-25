@@ -22,6 +22,8 @@ import (
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/errgroup"
 
 	settings "github.com/IsabelaaTeixeira/atalaia-payments-api/internal/config"
@@ -36,6 +38,9 @@ const (
 	service         = "payments-api"
 	shutdownTimeout = 20 * time.Second
 	flushTimeout    = 5 * time.Second
+
+	databaseTimeout   = 30 * time.Second // how long a migration waits for the database
+	pendingAgeTimeout = 2 * time.Second  // a slow database must not delay the other metrics
 )
 
 // version is replaced at build time with the commit.
@@ -86,6 +91,9 @@ func run(logger *slog.Logger) error {
 		if os.Args[1] != "migrate" {
 			return fmt.Errorf("unknown command %q", os.Args[1])
 		}
+		if err := postgres.WaitReady(ctx, pool.Ping, databaseTimeout); err != nil {
+			return err
+		}
 		if err := store.Migrate(ctx); err != nil {
 			return err
 		}
@@ -96,6 +104,9 @@ func run(logger *slog.Logger) error {
 	awsConfig, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return fmt.Errorf("load AWS settings: %w", err)
+	}
+	if err := reportPendingAge(store.OldestPending, logger); err != nil {
+		return err
 	}
 	api := httpapi.New(store, logger)
 	relay := outbox.Relay{
@@ -131,6 +142,29 @@ func serve(ctx context.Context, addr string, handler http.Handler) error {
 	defer cancel()
 	if err := server.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("shut down %s: %w", addr, err)
+	}
+	return nil
+}
+
+// reportPendingAge measures payments that nobody decided. Other metrics only count what
+// happened, so they stay silent when messages stop flowing.
+func reportPendingAge(oldest func(context.Context) (time.Duration, error), logger *slog.Logger) error {
+	_, err := otel.Meter(service).Float64ObservableGauge("payments.pending.age", metric.WithUnit("s"),
+		metric.WithDescription("Time the oldest undecided payment has waited"),
+		metric.WithFloat64Callback(func(ctx context.Context, observer metric.Float64Observer) error {
+			ctx, cancel := context.WithTimeout(ctx, pendingAgeTimeout)
+			defer cancel()
+			age, err := oldest(ctx)
+			if err != nil {
+				// Returning the error would discard every other metric of this cycle.
+				logger.WarnContext(ctx, "pending age not measured", "error", err)
+				return nil
+			}
+			observer.Observe(age.Seconds())
+			return nil
+		}))
+	if err != nil {
+		return fmt.Errorf("create pending age metric: %w", err)
 	}
 	return nil
 }

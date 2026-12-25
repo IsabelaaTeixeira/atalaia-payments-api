@@ -11,7 +11,7 @@ import (
 	"github.com/IsabelaaTeixeira/atalaia-payments-api/internal/telemetry"
 )
 
-func logLine(t *testing.T, ctx context.Context) map[string]any {
+func logLine(ctx context.Context, t *testing.T) map[string]any {
 	t.Helper()
 	var out bytes.Buffer
 	telemetry.NewLogger(&out, "payments-api").With("a", 1).InfoContext(ctx, "hello")
@@ -27,7 +27,7 @@ func TestLogsCarryTheTrace(t *testing.T) {
 	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
 	ctx := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID}))
 
-	line := logLine(t, ctx)
+	line := logLine(ctx, t)
 	if line["trace_id"] != traceID.String() || line["span_id"] != spanID.String() {
 		t.Errorf("trace fields = %v / %v", line["trace_id"], line["span_id"])
 	}
@@ -37,7 +37,7 @@ func TestLogsCarryTheTrace(t *testing.T) {
 }
 
 func TestLogsOutsideATraceHaveNoTraceFields(t *testing.T) {
-	if _, ok := logLine(t, t.Context())["trace_id"]; ok {
+	if _, ok := logLine(t.Context(), t)["trace_id"]; ok {
 		t.Error("trace_id present without a trace")
 	}
 }

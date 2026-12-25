@@ -7,8 +7,9 @@ COPY internal internal
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /payments-api ./cmd/payments-api
 
-# No shell and no package manager. Runs as user 65532.
+# No shell and no package manager.
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /payments-api /payments-api
+USER 65532:65532
 EXPOSE 8080 8081
 ENTRYPOINT ["/payments-api"]
